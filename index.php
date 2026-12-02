@@ -1,40 +1,50 @@
 <?php
 require_once "../config/config.php";
-$userId = (int)($_SESSION["user_id"] ?? 0);
-$difficulty = $_GET["difficulty"] ?? "";
-$sql = "SELECT cp.*,
-        (SELECT COUNT(*) FROM coding_submissions s WHERE s.problem_id = cp.id AND s.status = 'Accepted') accepted,
-        (SELECT COUNT(DISTINCT s.user_id) FROM coding_submissions s WHERE s.problem_id = cp.id) attempted_by,
-        (SELECT COUNT(*) FROM coding_submissions s WHERE s.problem_id = cp.id AND s.user_id = ? AND s.status = 'Accepted') solved_by_me
-        FROM coding_problems cp";
-$types = "i"; $params = [$userId];
-if (in_array($difficulty, ["Easy", "Medium", "Hard"], true)) { $sql .= " WHERE cp.difficulty = ?"; $types .= "s"; $params[] = $difficulty; }
-$problems = db_all($sql . " ORDER BY FIELD(cp.difficulty,'Easy','Medium','Hard'), cp.id", $types, $params);
-$solvedCount = count(array_filter($problems, fn($p) => $p["solved_by_me"] > 0));
+requireRole("admin");
+$s = db_one("SELECT
+    (SELECT COUNT(*) FROM users WHERE role='seeker') seekers,
+    (SELECT COUNT(*) FROM users WHERE role='employer') employers,
+    (SELECT COUNT(*) FROM companies) companies,
+    (SELECT COUNT(*) FROM jobs WHERE status='active') active_jobs,
+    (SELECT COUNT(*) FROM applications) applications,
+    (SELECT COUNT(*) FROM event_participants) participations,
+    (SELECT COUNT(*) FROM coding_submissions) submissions,
+    (SELECT COUNT(*) FROM reviews) reviews");
+$byStatus = db_all("SELECT status, COUNT(*) c FROM applications GROUP BY status ORDER BY c DESC");
+$maxStatus = max(array_merge([1], array_column($byStatus, "c")));
+$topJobs = db_all("SELECT j.title, c.name company_name, COUNT(a.id) apps FROM jobs j JOIN companies c ON c.id = j.company_id
+    LEFT JOIN applications a ON a.job_id = j.id GROUP BY j.id ORDER BY apps DESC LIMIT 5");
+$newUsers = db_all("SELECT name, email, role, created_at FROM users ORDER BY created_at DESC, id DESC LIMIT 5");
 
-$pageTitle = "Coding Practice";
+$pageTitle = "Admin Overview";
 include "../includes/header.php";
+include "../includes/flash.php";
 ?>
-<section class="page-title">
-    <div><p class="eyebrow">CODING PRACTICE</p><h1>Practice. Improve. Get noticed.</h1><p class="muted">Every accepted solution adds activity to your JobCode profile.</p></div>
-    <?php if (currentRole() === "seeker"): ?><a class="btn outline-dark" href="history.php">My submissions</a><?php endif; ?>
-</section>
-<div class="tabs">
-    <a class="<?= $difficulty === "" ? "on" : "" ?>" href="index.php">All</a>
-    <a class="<?= $difficulty === "Easy" ? "on" : "" ?>" href="?difficulty=Easy">Easy</a>
-    <a class="<?= $difficulty === "Medium" ? "on" : "" ?>" href="?difficulty=Medium">Medium</a>
-    <?php if (currentRole() === "seeker"): ?><span class="tabs-note">You solved <b><?= $solvedCount ?></b> of <?= count($problems) ?></span><?php endif; ?>
+<section class="page-title"><div><p class="eyebrow">ADMIN PANEL</p><h1>Platform overview</h1><p class="muted">Live totals calculated with SQL COUNT queries across all JobCode tables.</p></div></section>
+<div class="stat-grid">
+    <div class="card stat"><strong><?= $s["seekers"] ?></strong><span>Job seekers</span></div>
+    <div class="card stat"><strong><?= $s["employers"] ?></strong><span>Employers</span></div>
+    <div class="card stat"><strong><?= $s["active_jobs"] ?></strong><span>Active jobs</span></div>
+    <div class="card stat"><strong><?= $s["applications"] ?></strong><span>Applications</span></div>
+    <div class="card stat"><strong><?= $s["companies"] ?></strong><span>Companies</span></div>
+    <div class="card stat"><strong><?= $s["participations"] ?></strong><span>Event entries</span></div>
+    <div class="card stat"><strong><?= $s["submissions"] ?></strong><span>Code submissions</span></div>
+    <div class="card stat"><strong><?= $s["reviews"] ?></strong><span>Company reviews</span></div>
 </div>
-<div class="problem-grid">
-<?php foreach ($problems as $problem): ?>
-    <div class="card problem-card">
-        <span class="chip <?= $problem["difficulty"] === "Medium" ? "warn" : "" ?>"><?= clean($problem["difficulty"]) ?></span>
-        <?php if ($problem["solved_by_me"]): ?><span class="chip ok">✓ Solved</span><?php endif; ?>
-        <h2><?= clean($problem["title"]) ?></h2>
-        <p><?= clean($problem["description"]) ?></p>
-        <p class="muted">Topic: <?= clean($problem["topic"]) ?> · <?= (int)$problem["accepted"] ?> accepted · <?= (int)$problem["attempted_by"] ?> coders tried</p>
-        <a class="btn" href="solve.php?id=<?= $problem["id"] ?>">Solve Problem</a>
+<div class="dashboard-grid">
+    <div class="card">
+        <h2>Applications by status</h2>
+        <?php foreach ($byStatus as $b): ?>
+            <div class="bar-row"><span><?= clean($b["status"]) ?></span><div class="bar"><div style="width:<?= round($b["c"] / $maxStatus * 100) ?>%"></div></div><b><?= $b["c"] ?></b></div>
+        <?php endforeach; ?>
     </div>
-<?php endforeach; ?>
+    <div class="card">
+        <h2>Most applied jobs</h2>
+        <?php foreach ($topJobs as $j): ?><div class="list-row"><div><strong><?= clean($j["title"]) ?></strong><p class="muted"><?= clean($j["company_name"]) ?></p></div><span class="chip"><?= $j["apps"] ?> applications</span></div><?php endforeach; ?>
+    </div>
+</div>
+<div class="card section">
+    <div class="section-head"><h2>Newest users</h2><a href="users.php">Manage users</a></div>
+    <?php foreach ($newUsers as $u): ?><div class="list-row"><div><strong><?= clean($u["name"]) ?></strong><p class="muted"><?= clean($u["email"]) ?></p></div><span class="chip"><?= clean($u["role"]) ?></span></div><?php endforeach; ?>
 </div>
 <?php include "../includes/footer.php"; ?>
